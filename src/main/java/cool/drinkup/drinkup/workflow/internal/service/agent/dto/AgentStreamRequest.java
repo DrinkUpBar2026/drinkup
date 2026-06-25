@@ -11,6 +11,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @NoArgsConstructor
 public class AgentStreamRequest {
+    @JsonProperty("client_trace_id")
+    private String clientTraceId;
+
     @JsonProperty("user_message")
     private String userMessage;
 

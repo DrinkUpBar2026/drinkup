@@ -6,6 +6,8 @@ import lombok.Data;
 
 @Data
 public class WorkflowBartenderChatV2Req {
+    private String clientTraceId;
+
     private String conversationId;
 
     @Pattern(regexp = "^(PHILOSOPHY|CYBER_WORK|MOVIE|RANDOM)?$", message = "主题必须是有效的ThemeEnum值")

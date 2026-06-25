@@ -80,6 +80,13 @@ public class User {
 
     private boolean enabled = true;
 
+    /**
+     * 会员到期时间（UTC）。为 null 或早于当前时间表示非会员；
+     * 晚于当前时间表示会员有效。月付/年付购买后将此时间向后顺延。
+     */
+    @Column(name = "pro_expire_at", nullable = true, columnDefinition = "DATETIME")
+    private ZonedDateTime proExpireAt;
+
     @CreationTimestamp
     @Column(name = "create_date", updatable = false, columnDefinition = "DATETIME")
     private ZonedDateTime createDate = ZonedDateTime.now(ZoneOffset.UTC);
@@ -105,6 +112,13 @@ public class User {
                 .filter(UserOAuth::isEnabled)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * 会员是否在有效期内
+     */
+    public boolean isMembershipActive() {
+        return proExpireAt != null && proExpireAt.isAfter(ZonedDateTime.now(ZoneOffset.UTC));
     }
 
     /**

@@ -7,7 +7,7 @@ services:
       - 'MARIADB_ROOT_PASSWORD=test'
       - 'MARIADB_USER=test'
     ports:
-      - '3306:3306'
+      - '3307:3306'
     volumes:
       - '.data/mariadb:/var/lib/mysql'
   redis:
@@ -71,7 +71,7 @@ services:
       - "minio"
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
-    container_name: elasticsearch
+    container_name: backend-elasticsearch
     environment:
       - node.name=elasticsearch
       - cluster.name=docker-cluster

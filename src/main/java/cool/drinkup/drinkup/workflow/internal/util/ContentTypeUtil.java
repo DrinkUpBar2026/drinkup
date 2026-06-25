@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.tika.Tika;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 @Component
 @RequiredArgsConstructor
@@ -28,16 +29,18 @@ public class ContentTypeUtil {
             log.error("Failed to detect MIME type", e);
         }
 
-        if (mimeType == null && servletContext != null) {
+        if (!StringUtils.hasText(mimeType) && servletContext != null) {
             mimeType = servletContext.getMimeType(resource.getFilename());
         }
 
-        try (InputStream inputStream = resource.getInputStream()) {
-            mimeType = URLConnection.guessContentTypeFromStream(inputStream);
+        if (!StringUtils.hasText(mimeType)) {
+            try (InputStream inputStream = resource.getInputStream()) {
+                mimeType = URLConnection.guessContentTypeFromStream(inputStream);
+            }
         }
 
         // 3. 如果还是失败，尝试 Files.probeContentType
-        if (mimeType == null) {
+        if (!StringUtils.hasText(mimeType)) {
             try {
                 mimeType = Files.probeContentType(resource.getFile().toPath());
             } catch (IOException | UnsupportedOperationException ignored) {

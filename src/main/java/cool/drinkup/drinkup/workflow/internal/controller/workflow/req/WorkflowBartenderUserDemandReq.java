@@ -1,5 +1,6 @@
 package cool.drinkup.drinkup.workflow.internal.controller.workflow.req;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
@@ -8,6 +9,9 @@ import lombok.Data;
  */
 @Data
 public class WorkflowBartenderUserDemandReq {
+    @JsonAlias("client_trace_id")
+    private String clientTraceId;
+
     private String userDemand;
 
     @JsonProperty("user_id")

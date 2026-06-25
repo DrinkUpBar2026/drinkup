@@ -3,7 +3,6 @@ package cool.drinkup.drinkup.infrastructure.internal.image.impl;
 import cool.drinkup.drinkup.infrastructure.internal.image.config.properties.ImgProxyProperties;
 import cool.drinkup.drinkup.infrastructure.spi.image.ImageCompressor;
 import io.micrometer.observation.annotation.Observed;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import javax.crypto.Mac;
@@ -26,8 +25,7 @@ public class ImgProxyImageCompressor implements ImageCompressor {
 
     private String buildSignedUrl(String imageUrl, String processingParam) {
         try {
-            String encodedSourceUrl = URLEncoder.encode(imageUrl, StandardCharsets.UTF_8);
-            String path = "/" + processingParam + "/plain/" + encodedSourceUrl;
+            String path = "/" + processingParam + "/plain/" + imageUrl;
 
             byte[] key = hexToBytes(properties.getKey());
             byte[] salt = hexToBytes(properties.getSalt());

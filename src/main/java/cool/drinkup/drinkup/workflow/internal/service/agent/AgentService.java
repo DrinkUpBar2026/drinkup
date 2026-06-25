@@ -1,6 +1,7 @@
 package cool.drinkup.drinkup.workflow.internal.service.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowUserChatV2StreamResp;
 import cool.drinkup.drinkup.workflow.internal.service.agent.dto.AgentStreamRequest;
 import cool.drinkup.drinkup.workflow.internal.service.agent.dto.AgentStreamResponse;
@@ -17,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,8 +65,9 @@ public class AgentService {
      */
     public Flux<String> chatStream(AgentStreamRequest request) {
         log.info(
-                "Calling Python Agent stream API - userId: {}, conversationId: {}",
+                "Calling Python Agent stream API - userId: {}, traceId: {}, conversationId: {}",
                 request.getUserId(),
+                request.getClientTraceId(),
                 request.getConversationId());
 
         return Flux.create(sink -> {
@@ -107,6 +110,7 @@ public class AgentService {
                                         if (eventBuffer.length() > 0) {
                                             String eventData = eventBuffer.toString();
                                             log.debug("Received SSE event: {}", eventData);
+                                            logAgentStreamEvent(request, eventData);
                                             sink.next(eventData);
                                             eventBuffer = new StringBuilder();
                                         }
@@ -118,7 +122,9 @@ public class AgentService {
 
                                 // 处理最后可能的事件
                                 if (eventBuffer.length() > 0) {
-                                    sink.next(eventBuffer.toString());
+                                    String eventData = eventBuffer.toString();
+                                    logAgentStreamEvent(request, eventData);
+                                    sink.next(eventData);
                                 }
                             }
 
@@ -209,6 +215,132 @@ public class AgentService {
         }
 
         return null;
+    }
+
+    private void logAgentStreamEvent(AgentStreamRequest request, String rawData) {
+        AgentStreamResponse response = parseSSEData(rawData);
+        if (response == null || response.getEvent() == null) {
+            return;
+        }
+
+        String event = response.getEvent();
+        if ("streaming_content".equals(event)) {
+            return;
+        }
+
+        JsonNode data = toJsonNode(response.getData());
+        String conversationId = firstText(data, "conversation_id", "conversationId");
+        if (conversationId == null) {
+            conversationId = request.getConversationId();
+        }
+
+        switch (event) {
+            case "agent_thinking":
+                log.info(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}, tools: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event,
+                        summarizeToolCalls(data));
+                break;
+            case "tool_result":
+                String result = textField(data, "result");
+                log.info(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}, tool: {}, resultLength: {}, resultPreview: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event,
+                        textField(data, "tool"),
+                        result != null ? result.length() : 0,
+                        preview(result));
+                break;
+            case "final_message":
+                String content = textField(data, "content");
+                log.info(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}, contentLength: {}, preview: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event,
+                        content != null ? content.length() : 0,
+                        preview(content));
+                break;
+            case "final_response":
+                String finalContent = textField(data, "content");
+                JsonNode usage = data != null ? data.get("usage") : null;
+                log.info(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}, contentLength: {}, usage: {}, preview: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event,
+                        finalContent != null ? finalContent.length() : 0,
+                        usage != null ? usage.toString() : null,
+                        preview(finalContent));
+                break;
+            case "error":
+                log.warn(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}, message: {}, error: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event,
+                        textField(data, "message"),
+                        firstText(data, "error", "content"));
+                break;
+            default:
+                log.info(
+                        "AI_STREAM_IN traceId: {}, conversationId: {}, event: {}",
+                        request.getClientTraceId(),
+                        conversationId,
+                        event);
+                break;
+        }
+    }
+
+    private JsonNode toJsonNode(Object data) {
+        if (data instanceof JsonNode node) {
+            return node;
+        }
+        return data == null ? null : objectMapper.valueToTree(data);
+    }
+
+    private String firstText(JsonNode data, String... fields) {
+        if (data == null || !data.isObject()) {
+            return null;
+        }
+        for (String field : fields) {
+            String value = textField(data, field);
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private String textField(JsonNode data, String field) {
+        if (data == null || !data.has(field) || data.get(field).isNull()) {
+            return null;
+        }
+        return data.get(field).asText();
+    }
+
+    private String summarizeToolCalls(JsonNode data) {
+        if (data == null || !data.has("tool_calls") || !data.get("tool_calls").isArray()) {
+            return null;
+        }
+        return java.util.stream.StreamSupport.stream(data.get("tool_calls").spliterator(), false)
+                .map(toolCall -> textField(toolCall, "name"))
+                .filter(name -> name != null && !name.isBlank())
+                .collect(Collectors.joining(","));
+    }
+
+    private String preview(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.replaceAll("\\s+", " ").trim();
+        if (normalized.length() <= 160) {
+            return normalized;
+        }
+        return normalized.substring(0, 160) + "...";
     }
 
     /**

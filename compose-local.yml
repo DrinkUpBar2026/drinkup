@@ -1,0 +1,38 @@
+# 本地开发依赖：一键起 MariaDB / Redis / Elasticsearch
+# 端口与账号完全对齐 config/application.yaml，后端无需改配置即可本地启动
+# 用法：
+#   docker compose -f compose-local.yml up -d      启动
+#   docker compose -f compose-local.yml down        停止（保留数据）
+#   docker compose -f compose-local.yml down -v     停止并清空数据
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: drinkup-local-mariadb
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: drinkup
+      MARIADB_USER: test
+      MARIADB_PASSWORD: test
+    ports:
+      - "3307:3306"
+    volumes:
+      - drinkup-local-mariadb:/var/lib/mysql
+
+  redis:
+    image: redis:7
+    container_name: drinkup-local-redis
+    ports:
+      - "6380:6379"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: drinkup-local-es
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+
+volumes:
+  drinkup-local-mariadb:
