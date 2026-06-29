@@ -20,6 +20,10 @@ public interface WineRepository extends JpaRepository<Wine, Long> {
 
     Page<Wine> findAll(Pageable pageable);
 
+    @Query("SELECT w FROM Wine w WHERE :keyword IS NULL OR LOWER(w.name) LIKE LOWER(CONCAT('%',"
+            + " :keyword, '%')) OR LOWER(w.nameEn) LIKE LOWER(CONCAT('%', :keyword, '%'))")
+    Page<Wine> searchByKeyword(@Param("keyword") String keyword, Pageable pageable);
+
     @Query(value = "SELECT * FROM wine ORDER BY RAND() LIMIT 1", nativeQuery = true)
     Wine findRandomWine();
 

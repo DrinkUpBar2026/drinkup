@@ -27,19 +27,32 @@ public class Wine implements cool.drinkup.drinkup.shared.dto.Wine {
 
     private String name;
     private String nameEn;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String description;
+
     private String baseIngredient;
 
     @Column(columnDefinition = "json")
     @JdbcTypeCode(SqlTypes.JSON)
     private String ingredients;
 
+    @Column(columnDefinition = "LONGTEXT")
     private String ingredientOverview;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String ingredientAlcoholOverview;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String method;
+
     private String garnish;
     private String glassware;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String flavor;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String mixology;
     private String preparationTime;
     private String alcoholContent;
@@ -68,7 +81,11 @@ public class Wine implements cool.drinkup.drinkup.shared.dto.Wine {
     private String tagsOthers;
 
     private String primaryTaste;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String aromaProfile;
+
+    @Column(columnDefinition = "LONGTEXT")
     private String mouthfeel;
 
     private String image;
