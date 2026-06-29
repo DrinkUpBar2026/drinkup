@@ -2,6 +2,7 @@ package cool.drinkup.drinkup.workflow.internal.service.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowMomentsResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowUserChatV2StreamResp;
 import cool.drinkup.drinkup.workflow.internal.service.agent.dto.AgentStreamRequest;
 import cool.drinkup.drinkup.workflow.internal.service.agent.dto.AgentStreamResponse;
@@ -15,6 +16,7 @@ import java.net.URL;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -518,5 +520,35 @@ public class AgentService {
                 Executors.newVirtualThreadPerTaskExecutor());
 
         log.info("Async save conversation memory task submitted - conversationId: {}", conversationId);
+    }
+
+    /**
+     * 同步调用 Python Agent 的「开喝时刻」场景总结接口（非流式，一次拿完整 JSON）。
+     * 失败时返回空场景，由上层决定是否保留前端缓存。
+     */
+    public WorkflowMomentsResp analyzeMoments(
+            String userId, String periodLabel, List<Map<String, String>> history) {
+        try {
+            Map<String, Object> requestBody = new HashMap<>();
+            requestBody.put("user_id", userId);
+            requestBody.put("history", history == null ? List.of() : history);
+            requestBody.put("period_label", periodLabel == null ? "本月" : periodLabel);
+
+            String response = restClient
+                    .post()
+                    .uri(agentBaseUrl + "/api/insights/moments")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(requestBody)
+                    .retrieve()
+                    .body(String.class);
+
+            if (response == null || response.isBlank()) {
+                return new WorkflowMomentsResp();
+            }
+            return objectMapper.readValue(response, WorkflowMomentsResp.class);
+        } catch (Exception e) {
+            log.error("Error analyzing moments from Python Agent - userId: {}", userId, e);
+            return new WorkflowMomentsResp();
+        }
     }
 }

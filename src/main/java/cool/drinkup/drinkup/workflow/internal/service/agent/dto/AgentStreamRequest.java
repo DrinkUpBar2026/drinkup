@@ -23,6 +23,10 @@ public class AgentStreamRequest {
     @JsonProperty("conversation_id")
     private String conversationId;
 
+    // 冷启动回灌的历史对话，原样透传给 Python Agent；每项 {"role","content"}。
+    @JsonProperty("history")
+    private java.util.List<java.util.Map<String, String>> history;
+
     @JsonProperty("params")
     private AgentParams params;
 

@@ -13,6 +13,9 @@ public class WorkflowMaterialAnalysisReq {
     @Schema(description = "材料列表")
     private AnalysisItem item;
 
+    @Schema(description = "是否强制重新解读（重新调AI并刷新缓存），默认false=允许命中公用缓存")
+    private boolean forceRefresh = false;
+
     @Data
     public static class AnalysisItem {
         @Schema(description = "材料ID")

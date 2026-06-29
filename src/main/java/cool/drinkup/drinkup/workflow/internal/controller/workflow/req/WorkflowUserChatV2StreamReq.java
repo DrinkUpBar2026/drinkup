@@ -12,4 +12,8 @@ public class WorkflowUserChatV2StreamReq {
     private String conversationId;
     private String userMessage;
     private Attachment attachment = new Attachment();
+
+    // 客户端回灌的历史对话（后端 24h 上下文过期时用来重建上下文），透传给 Python Agent。
+    // 每项形如 {"role": "user"|"assistant", "content": "..."}。
+    private java.util.List<java.util.Map<String, String>> history;
 }

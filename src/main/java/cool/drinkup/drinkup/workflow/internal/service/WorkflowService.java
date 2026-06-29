@@ -13,6 +13,7 @@ import cool.drinkup.drinkup.workflow.internal.constant.WorkflowConstant;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowBartenderChatReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowBartenderChatV2Req;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowMaterialAnalysisReq;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowMomentsReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowStockRecognitionReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowStockRecognitionStreamReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowTranslateReq;
@@ -25,6 +26,7 @@ import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.info.BarAt
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.info.ImageAttachment;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.info.MaterialAttachment;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowMaterialAnalysisResp;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowMomentsResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowStockRecognitionResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowStockRecognitionStreamResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowTranslateResp;
@@ -34,6 +36,8 @@ import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowU
 import cool.drinkup.drinkup.workflow.internal.model.Bar;
 import cool.drinkup.drinkup.workflow.internal.model.BarStock;
 import cool.drinkup.drinkup.workflow.internal.model.Material;
+import cool.drinkup.drinkup.workflow.internal.model.MaterialAiCache;
+import cool.drinkup.drinkup.workflow.internal.repository.MaterialAiCacheRepository;
 import cool.drinkup.drinkup.workflow.internal.service.agent.AgentService;
 import cool.drinkup.drinkup.workflow.internal.service.agent.dto.AgentStreamRequest;
 import cool.drinkup.drinkup.workflow.internal.service.bar.BarService;
@@ -54,6 +58,8 @@ import cool.drinkup.drinkup.workflow.internal.service.theme.ThemeFactory;
 import cool.drinkup.drinkup.workflow.internal.service.translate.TranslateService;
 import cool.drinkup.drinkup.workflow.internal.util.ContentTypeUtil;
 import cool.drinkup.drinkup.workflow.internal.util.StockDescriptionUtil;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
@@ -91,6 +97,7 @@ public class WorkflowService {
     private final ImageGenerateService imageGenerateService;
     private final TranslateService translateService;
     private final MaterialAnalysisService materialAnalysisService;
+    private final MaterialAiCacheRepository materialAiCacheRepository;
     private final MaterialService materialService;
     private final StockDescriptionUtil stockDescriptionUtil;
     private final ContentTypeUtil contentTypeUtil;
@@ -242,20 +249,23 @@ public class WorkflowService {
                     bartenderInput.getClientTraceId(),
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - storeOriginalStartNanos),
                     themeEnum);
-            long removeBackgroundStartNanos = System.nanoTime();
-            String processedImageUrl = imageProcessService.removeBackground(imageUrl);
-            log.info(
-                    "[BARTENDER_V2] traceId: {}, background removal finished in {} ms, theme: {}",
-                    bartenderInput.getClientTraceId(),
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - removeBackgroundStartNanos),
-                    themeEnum);
-            long storeProcessedStartNanos = System.nanoTime();
-            String processedImageId = imageService.storeImage(processedImageUrl);
-            log.info(
-                    "[BARTENDER_V2] traceId: {}, processed image stored in {} ms, theme: {}",
-                    bartenderInput.getClientTraceId(),
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - storeProcessedStartNanos),
-                    themeEnum);
+            // 本地联调:卡片改版后不再需要抠图,且本地未起 Rust 抠图服务(8000)。
+            // 跳过背景移除,processedImage 直接复用原图 imageId。勿提交线上。
+            // long removeBackgroundStartNanos = System.nanoTime();
+            // String processedImageUrl = imageProcessService.removeBackground(imageUrl);
+            // log.info(
+            //         "[BARTENDER_V2] traceId: {}, background removal finished in {} ms, theme: {}",
+            //         bartenderInput.getClientTraceId(),
+            //         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - removeBackgroundStartNanos),
+            //         themeEnum);
+            // long storeProcessedStartNanos = System.nanoTime();
+            // String processedImageId = imageService.storeImage(processedImageUrl);
+            // log.info(
+            //         "[BARTENDER_V2] traceId: {}, processed image stored in {} ms, theme: {}",
+            //         bartenderInput.getClientTraceId(),
+            //         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - storeProcessedStartNanos),
+            //         themeEnum);
+            String processedImageId = imageId;
             chatBotResponse.setImage(imageId);
             chatBotResponse.setProcessedImage(processedImageId);
             chatBotResponse.setTheme(themeEnum);
@@ -368,15 +378,58 @@ public class WorkflowService {
         }
     }
 
+    /** 「开喝时刻」场景总结：把前端带来的近期聊天转发给 Agent 总结，透传结果。 */
+    public WorkflowMomentsResp analyzeMoments(WorkflowMomentsReq req, Long userId) {
+        return agentService.analyzeMoments(
+                userId == null ? null : String.valueOf(userId),
+                req.getPeriodLabel(),
+                req.getHistory());
+    }
+
     public WorkflowMaterialAnalysisResp analyzeMaterial(WorkflowMaterialAnalysisReq materialReq) {
         String materialText = getMaterialText(materialReq);
+        // 原料名标准化成缓存命中 key（trim + 转小写）
+        String materialKey = materialText == null ? null : materialText.trim().toLowerCase();
+
+        // 命中公用缓存且非强制刷新：直接返回缓存解读，不调 AI
+        if (StringUtils.hasText(materialKey) && !materialReq.isForceRefresh()) {
+            var cached = materialAiCacheRepository.findByMaterialKey(materialKey);
+            if (cached.isPresent()) {
+                log.info("[MATERIAL_ANALYSIS] cache hit, key: {}", materialKey);
+                WorkflowMaterialAnalysisResp resp = new WorkflowMaterialAnalysisResp();
+                resp.setDescription(cached.get().getInterpretation());
+                return resp;
+            }
+        }
+
+        // 未命中 或 强制刷新：调 AI 并 upsert 缓存
         MaterialAnalysisResult result = materialAnalysisService.analyzeMaterial(materialText);
         if (result == null) {
             return null;
         }
+        if (StringUtils.hasText(materialKey)) {
+            upsertMaterialCache(materialKey, materialText, result.description());
+        }
         WorkflowMaterialAnalysisResp resp = new WorkflowMaterialAnalysisResp();
         resp.setDescription(result.description());
         return resp;
+    }
+
+    /** upsert 原料解读缓存：存在则更新解读+updated_date，不存在则插入。 */
+    private void upsertMaterialCache(String materialKey, String materialName, String interpretation) {
+        try {
+            MaterialAiCache cache = materialAiCacheRepository
+                    .findByMaterialKey(materialKey)
+                    .orElseGet(MaterialAiCache::new);
+            cache.setMaterialKey(materialKey);
+            cache.setMaterialName(materialName);
+            cache.setInterpretation(interpretation);
+            cache.setUpdatedDate(ZonedDateTime.now(ZoneOffset.UTC));
+            materialAiCacheRepository.save(cache);
+        } catch (Exception e) {
+            // 缓存写失败不影响主流程，照常返回 AI 结果
+            log.warn("[MATERIAL_ANALYSIS] cache upsert failed, key: {}, error: {}", materialKey, e.getMessage());
+        }
     }
 
     private String getMaterialText(WorkflowMaterialAnalysisReq materialReq) {
@@ -552,6 +605,7 @@ public class WorkflowService {
                 .userMessage(userInput.getUserMessage())
                 .userId(userId)
                 .conversationId(userInput.getConversationId())
+                .history(userInput.getHistory())
                 .params(paramsBuilder.build())
                 .build();
 

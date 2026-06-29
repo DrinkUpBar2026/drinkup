@@ -13,6 +13,7 @@ import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowBa
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowBartenderChatV2Req;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowBartenderUserDemandReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowMaterialAnalysisReq;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowMomentsReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowSaveMemoryReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowStockRecognitionReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowStockRecognitionStreamReq;
@@ -22,7 +23,9 @@ import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowUs
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowUserChatV2StreamReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.req.WorkflowUserReq;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowMaterialAnalysisResp;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowMomentsResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowSaveMemoryResp;
+import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowStockQuotaResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowStockRecognitionResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowStockRecognitionStreamResp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowTranslateResp;
@@ -30,6 +33,7 @@ import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowU
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowUserChatV2Resp;
 import cool.drinkup.drinkup.workflow.internal.controller.workflow.resp.WorkflowUserChatV2StreamResp;
 import cool.drinkup.drinkup.workflow.internal.service.AiQuotaService;
+import cool.drinkup.drinkup.workflow.internal.service.StockQuotaService;
 import cool.drinkup.drinkup.workflow.internal.service.WorkflowService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -50,6 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -68,6 +73,7 @@ public class WorkflowController {
     private final WorkflowService workflowService;
     private final AuthenticationServiceFacade authenticationServiceFacade;
     private final AiQuotaService aiQuotaService;
+    private final StockQuotaService stockQuotaService;
 
     /** 当前登录用户 ID，未登录返回 null */
     private Long currentUserId() {
@@ -75,6 +81,15 @@ public class WorkflowController {
                 .getCurrentAuthenticatedUser()
                 .map(AuthenticatedUserDTO::userId)
                 .orElse(null);
+    }
+
+    /** 该响应是否是 Agent「即将生成酒卡」的信号（agent_thinking 事件 + generate_cocktail 工具调用） */
+    private boolean isGenerateCocktailThinking(WorkflowUserChatV2StreamResp resp) {
+        if (!"agent_thinking".equals(resp.getEvent()) || resp.getToolCalls() == null) {
+            return false;
+        }
+        return Arrays.stream(resp.getToolCalls())
+                .anyMatch(tc -> tc != null && "generate_cocktail".equals(tc.getName()));
     }
 
     @LogRecord(
@@ -188,6 +203,13 @@ public class WorkflowController {
             @RequestBody WorkflowBartenderUserDemandReq bartenderInput) {
         long startNanos = System.nanoTime();
 
+        // 免费额度：超额用户不真正生成（省钱）。Agent 触发出卡时回调本接口，payload 带 userId。
+        if (aiQuotaService.isBlocked(bartenderInput.getUserId())) {
+            log.info("[BARTENDER_PUBLIC] userId: {} 今日超额，跳过生成以省成本", bartenderInput.getUserId());
+            return ResponseEntity.ok(
+                    CommonResp.error("今日免费次数已用完，开通会员畅享无限", CommonResp.CODE_NEED_SUBSCRIPTION));
+        }
+
         // 随机选 2 个风格
         List<ThemeEnum> allThemes = new ArrayList<>(Arrays.asList(ThemeEnum.values()));
         Collections.shuffle(allThemes);
@@ -238,6 +260,8 @@ public class WorkflowController {
                 return ResponseEntity.ok(CommonResp.error("Error mixing drinks"));
             }
 
+            // 成功生成才计入免费额度：一次请求 +1（不论生成几张卡）；失败/超额前面已返回，不会到这里。
+            aiQuotaService.recordSuccess(bartenderInput.getUserId());
             return ResponseEntity.ok(CommonResp.success(drinkList));
         }
     }
@@ -254,8 +278,20 @@ public class WorkflowController {
     public ResponseEntity<CommonResp<WorkflowStockRecognitionResp>> recognizeStock(
             @Parameter(description = "Bar ID") @PathVariable("barId") Long barId,
             @Parameter(description = "Image file for stock recognition") @RequestBody WorkflowStockRecognitionReq req) {
+        // 库存识别：非会员累计免费 N 次（默认5），用满后引导付费；会员无限。
+        // 先原子预占名额（避免拍太快并发漏网），超额直接返回不调模型省钱；识别失败/没认出再退回名额。
+        Long uid = currentUserId();
+        if (!stockQuotaService.tryAcquire(uid)) {
+            return ResponseEntity.ok(
+                    CommonResp.error("免费体验次数已用完，开通会员畅享无限识别", CommonResp.CODE_NEED_SUBSCRIPTION));
+        }
         req.setBarId(barId);
         var resp = workflowService.recognizeStock(req);
+        // 没认出内容（空结果/出错）= 不扣这一次，退回名额。
+        boolean recognized = resp != null && resp.getRecognizedStocks() != null && !resp.getRecognizedStocks().isEmpty();
+        if (!recognized) {
+            stockQuotaService.refund(uid);
+        }
         if (resp == null) {
             return ResponseEntity.ok(CommonResp.error("Error recognizing stock"));
         }
@@ -277,7 +313,29 @@ public class WorkflowController {
     public Flux<WorkflowStockRecognitionStreamResp> recognizeStockStream(
             @Parameter(description = "Image file for stock recognition") @RequestBody
                     WorkflowStockRecognitionStreamReq req) {
+        // 与非流式接口同一套免费额度：超额直接返回提示，不调模型省钱。
+        Long uid = currentUserId();
+        if (stockQuotaService.isBlocked(uid)) {
+            WorkflowStockRecognitionStreamResp blocked = new WorkflowStockRecognitionStreamResp();
+            blocked.setDone(true);
+            blocked.setText("免费体验次数已用完，开通会员畅享无限识别");
+            return Flux.just(blocked);
+        }
         return workflowService.recognizeStockStream(req);
+    }
+
+    @Operation(summary = "库存识别免费额度", description = "查询当前用户库存识别的免费额度状态（用于前端展示 PRO ×N）")
+    @ApiResponse(responseCode = "200", description = "Successfully fetched stock recognition quota")
+    @GetMapping("/stock-quota")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CommonResp<WorkflowStockQuotaResp>> stockQuota() {
+        Long uid = currentUserId();
+        WorkflowStockQuotaResp resp = new WorkflowStockQuotaResp(
+                stockQuotaService.isMember(uid),
+                stockQuotaService.getLimit(),
+                stockQuotaService.getUsed(uid),
+                stockQuotaService.getRemaining(uid));
+        return ResponseEntity.ok(CommonResp.success(resp));
     }
 
     @LogRecord(
@@ -296,6 +354,20 @@ public class WorkflowController {
         if (resp == null) {
             return ResponseEntity.ok(CommonResp.error("AI翻译失败"));
         }
+        return ResponseEntity.ok(CommonResp.success(resp));
+    }
+
+    @Operation(summary = "开喝时刻·场景总结", description = "根据用户近期聊天总结出最常见的开喝场景")
+    @ApiResponse(responseCode = "200", description = "Successfully summarized moments")
+    @PostMapping("/insights/moments")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CommonResp<WorkflowMomentsResp>> insightsMoments(
+            @Parameter(description = "Moments request") @RequestBody WorkflowMomentsReq momentsReq) {
+        Long userId = currentUserId();
+        if (userId == null) {
+            return ResponseEntity.ok(CommonResp.error("用户未登录"));
+        }
+        WorkflowMomentsResp resp = workflowService.analyzeMoments(momentsReq, userId);
         return ResponseEntity.ok(CommonResp.success(resp));
     }
 
@@ -347,24 +419,11 @@ public class WorkflowController {
         SseEmitter emitter = new SseEmitter(900000L);
         AtomicBoolean clientOpen = new AtomicBoolean(true);
 
-        // 免费额度拦截：在调用 AI 之前判断，超额则直接发付费事件并结束，不走 Agent
+        // 免费额度：不再入口一刀切拦截（放行聊天，让超额用户也能继续和调酒师聊）。
+        // 改为在 Agent 触发「生成酒卡」时拦截：既保留聊天，又只在真正出卡（花钱）处省钱。
+        // 见下方 subscribe 里的 agent_thinking 检测 + /v2/bartender/public 内的额度判断（同一 isBlocked）。
         Long quotaUserId = currentUserId();
-        if (aiQuotaService.isBlocked(quotaUserId)) {
-            try {
-                emitter.send(SseEmitter.event()
-                        .data(
-                                CommonResp.success(WorkflowUserChatV2StreamResp.builder()
-                                        .event("need_subscription")
-                                        .build()),
-                                MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (Exception e) {
-                emitter.completeWithError(e);
-            }
-            return emitter;
-        }
-        // 标记本次会话是否成功生成过酒卡（card_finish 事件），用于"成功才计数"
-        AtomicBoolean cardGenerated = new AtomicBoolean(false);
+        // 计数（recordSuccess）已下沉到 /v2/bartender/public 真正生成成功处，这里只负责转发 + 出卡拦截。
 
         // 异步处理流式数据
         workflowService
@@ -377,8 +436,18 @@ public class WorkflowController {
                             }
                             try {
                                 if (resp != null) {
-                                    if ("card_finish".equals(resp.getEvent())) {
-                                        cardGenerated.set(true);
+                                    // 超额用户在 Agent「要出卡」这一刻拦截：发付费引导事件并停止后续转发。
+                                    // 真正不画图省钱在 /v2/bartender/public 内做，二者用同一 isBlocked 判断。
+                                    if (isGenerateCocktailThinking(resp) && aiQuotaService.isBlocked(quotaUserId)) {
+                                        emitter.send(SseEmitter.event()
+                                                .data(
+                                                        CommonResp.success(WorkflowUserChatV2StreamResp.builder()
+                                                                .event("need_subscription")
+                                                                .build()),
+                                                        MediaType.APPLICATION_JSON));
+                                        clientOpen.set(false);
+                                        emitter.complete();
+                                        return;
                                     }
                                     // 发送成功响应
                                     emitter.send(SseEmitter.event()
@@ -432,10 +501,6 @@ public class WorkflowController {
                         () -> {
                             // 流完成，关闭SSE连接
                             log.info("Streaming chat completed for user: {}", userId);
-                            // 本次成功生成过酒卡才计入免费额度（失败不计）
-                            if (cardGenerated.get()) {
-                                aiQuotaService.recordSuccess(quotaUserId);
-                            }
                             if (clientOpen.get()) {
                                 emitter.complete();
                             }
