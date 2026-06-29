@@ -34,5 +34,18 @@ services:
     ports:
       - "9200:9200"
 
+  # 图片压缩/缩放服务。发图聊天、拍图识别都要先过它取图(后端 → 8180 → 抓原图压缩 → 喂 AI)。
+  # key/salt 必须与后端 ImgProxyProperties 一致,否则 imgproxy 会拒收后端的签名 URL。
+  # ALLOW_INSECURE_SOURCES=true 才能抓本地 MinIO 的 http 源(本地新上传的图)。
+  imgproxy:
+    image: darthsim/imgproxy:latest
+    container_name: drinkup-local-imgproxy
+    environment:
+      IMGPROXY_KEY: 2d70014eafede06dd12db052bf42d8af28ab34e9a1339802fafbd5c0bc2f4d7a
+      IMGPROXY_SALT: 41c5445e60510ff01b476108f2ddc6a9f22b7a550b9d03bfd08f37df07973d23
+      IMGPROXY_ALLOW_INSECURE_SOURCES: "true"
+    ports:
+      - "8180:8080"
+
 volumes:
   drinkup-local-mariadb:
