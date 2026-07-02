@@ -10,5 +10,7 @@ public class WineEvent {
         public static final String FAVORITE_REMOVE = "FAVORITE_REMOVE";
         public static final String MADE_ADD = "MADE_ADD";
         public static final String MADE_REMOVE = "MADE_REMOVE";
+        // 前端埋点：用户查看某杯酒详情（用于"查看最多酒单"排行），bizNo=wineId
+        public static final String WINE_VIEW = "WINE_VIEW";
     }
 }

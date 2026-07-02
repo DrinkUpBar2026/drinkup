@@ -1,7 +1,5 @@
 package cool.drinkup.drinkup.wine.internal.rag;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import cool.drinkup.drinkup.wine.internal.model.Wine;
 import cool.drinkup.drinkup.wine.internal.model.WineCategoryMapping;
 import cool.drinkup.drinkup.wine.internal.repository.WineCategoryMappingRepository;
@@ -25,7 +23,6 @@ public class DataLoaderService {
     private final VectorStore vectorStore;
     private final WineRepository wineRepository;
     private final WineCategoryMappingRepository wineCategoryMappingRepository;
-    private ObjectMapper objectMapper = new ObjectMapper();
 
     public void loadData() {
         List<Wine> wines = wineRepository.findAll();
@@ -34,7 +31,7 @@ public class DataLoaderService {
             List<Document> documents = new ArrayList<>();
             String jsonString;
             try {
-                jsonString = objectMapper.writeValueAsString(wine);
+                jsonString = buildSearchText(wine);
 
                 // Get category mappings for this wine
                 List<WineCategoryMapping> categoryMappings =
@@ -62,6 +59,47 @@ public class DataLoaderService {
         }
     }
 
+    /**
+     * 构建用于向量检索的文本。
+     * 只保留与「搜什么酒」真正相关的字段(名称/风味/口感/香气/配料/标签等),
+     * 剔除图片URL、ID、时间戳、收藏数等噪音,让语义匹配更聚焦,提升「辣的/无酒精/清爽」这类查询的准确度。
+     */
+    private String buildSearchText(Wine wine) {
+        StringBuilder sb = new StringBuilder();
+        appendField(sb, "名称", wine.getName());
+        appendField(sb, "英文名", wine.getNameEn());
+        appendField(sb, "描述", wine.getDescription());
+        appendField(sb, "口味", wine.getFlavor());
+        appendField(sb, "主要口感", wine.getPrimaryTaste());
+        appendField(sb, "香气", wine.getAromaProfile());
+        appendField(sb, "口感", wine.getMouthfeel());
+        appendField(sb, "风味标签", cleanJsonList(wine.getTagFlavor()));
+        appendField(sb, "鸡尾酒类型", wine.getTagCocktailType());
+        appendField(sb, "基酒", wine.getTagMainBaseSpirit());
+        appendField(sb, "基酒原料", wine.getBaseIngredient());
+        appendField(sb, "基酒标签", cleanJsonList(wine.getTagBaseSpirit()));
+        appendField(sb, "配料", cleanJsonList(wine.getIngredients()));
+        appendField(sb, "配料说明", wine.getIngredientOverview());
+        appendField(sb, "调制手法", wine.getMixology());
+        appendField(sb, "其他标签", cleanJsonList(wine.getTagsOthers()));
+        return sb.toString();
+    }
+
+    /** 拼接一个字段,值为空则跳过 */
+    private void appendField(StringBuilder sb, String label, String value) {
+        if (value != null && !value.isBlank()) {
+            sb.append(label).append(": ").append(value.trim()).append("\n");
+        }
+    }
+
+    /** 把 JSON 数组字符串(如 ["辣","甜"])转成纯文本,剔除中括号和引号,避免噪音干扰匹配 */
+    private String cleanJsonList(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        return json.replaceAll("[\\[\\]\"]", "").trim();
+    }
+
     public void addData(Long wineId) {
         // Clear existing data for this wine ID first
         clearDataByWineId(wineId);
@@ -69,7 +107,7 @@ public class DataLoaderService {
         Wine wine = wineRepository.findById(wineId).orElseThrow(() -> new RuntimeException("Wine not found"));
         String jsonString;
         try {
-            jsonString = objectMapper.writeValueAsString(wine);
+            jsonString = buildSearchText(wine);
 
             // Get category mappings for this wine
             List<WineCategoryMapping> categoryMappings = wineCategoryMappingRepository.findByWineId(wineId);
@@ -92,8 +130,8 @@ public class DataLoaderService {
             }
 
             vectorStore.add(documents);
-        } catch (JsonProcessingException e) {
-            log.error("Error converting wine to JSON string: {}", e.getMessage());
+        } catch (Exception e) {
+            log.error("Error building search text for wine: {}", e.getMessage());
             throw new RuntimeException("Failed to add wine data for wine ID: " + wineId, e);
         }
     }

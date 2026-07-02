@@ -113,6 +113,9 @@ docker rm -f drinkup-backend && docker rename drinkup-backend-old drinkup-backen
 - **不能直接 `java -jar` 跑**：不在 Docker 网络里连不上 Redis → 全员登录过期。必须容器方式。
 - **磁盘**：根分区曾被容器 json 日志撑满 → 部署前 `df -h`；满了 `truncate -s 0 /var/lib/docker/containers/*/*-json.log`。日志上限已在 `/etc/docker/daemon.json` 设 `max-size:50m/max-file:3`。
 - 只改模型/key 别重打镜像（见 §3）。
+- ★★ **别把「建镜像」和「换容器」整段一起跑**（2026-07-01 踩：build 失败但后面 `docker stop drinkup-backend` 照跑 → 后端被停、新容器又没镜像起不来 → 线上直接断）。铁律：**先单独 `docker build` 确认 `Successfully built` → 再单独跑换容器**。Bash 不会因前一条失败而停，整段跑=一步错步步错。
+- ★ **Workbench 上传的 jar 落在 `/`（根目录），不是你 cd 的子目录** → build 前先 `mv /drinkup-0.0.2.jar <构建目录>/`，并 `md5sum` 核对没传坏（本地 `md5`/服务器 `md5sum`）。
+- ★ **换容器的 `docker run` 必须用「本地已存在」的镜像 tag**（先 `docker build` 建好）。若 tag 不存在，`docker run` 会去 dockerhub 拉取 → 服务器连不上外网 → `context deadline exceeded` → 后端起不来。**恢复**：`docker rm -f drinkup-backend; docker run ... drinkup:release-<现有镜像> ...`（用还在的旧镜像先把后端救起来）。
 
 ## 6. Agent（Python）
 

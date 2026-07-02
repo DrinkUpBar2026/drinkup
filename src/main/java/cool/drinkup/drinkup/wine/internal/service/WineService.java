@@ -16,6 +16,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,6 +33,10 @@ public class WineService implements WineServiceFacade {
     private final WineMapper wineMapper;
     private final VectorStore vectorStore;
     private final WineCategoryService wineCategoryService;
+
+    /** 语义搜索相似度及格线:低于此分的结果直接丢弃,避免返回不相关的酒(见 application.yaml drinkup.search) */
+    @Value("${drinkup.search.similarity-threshold:0.4}")
+    private double similarityThreshold;
 
     @Override
     @Cacheable(value = "wine", key = "#id", unless = "#result == null", cacheManager = "cacheManager")
@@ -56,8 +61,10 @@ public class WineService implements WineServiceFacade {
 
     @Override
     public WorkflowWineResp processCocktailRequest(ProcessCocktailRequestDto request) {
-        SearchRequest.Builder searchRequestBuilder =
-                SearchRequest.builder().query(request.getUserInput()).topK(10);
+        SearchRequest.Builder searchRequestBuilder = SearchRequest.builder()
+                .query(request.getUserInput())
+                .topK(10)
+                .similarityThreshold(similarityThreshold);
 
         // 如果有分类过滤条件，添加过滤表达式
         if (!CollectionUtils.isEmpty(request.getCategoryIds())) {

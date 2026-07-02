@@ -357,6 +357,11 @@ public class WorkflowController {
         return ResponseEntity.ok(CommonResp.success(resp));
     }
 
+    @LogRecord(
+            type = AIChatEvent.AI_CHAT,
+            subType = AIChatEvent.BehaviorEvent.MOMENTS,
+            bizNo = "null",
+            success = "用户生成开喝时刻小票成功")
     @Operation(summary = "开喝时刻·场景总结", description = "根据用户近期聊天总结出最常见的开喝场景")
     @ApiResponse(responseCode = "200", description = "Successfully summarized moments")
     @PostMapping("/insights/moments")

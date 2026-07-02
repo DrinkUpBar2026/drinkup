@@ -1,6 +1,7 @@
 package cool.drinkup.drinkup.common.log.trace;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import cool.drinkup.drinkup.common.log.AppEventRecorder;
 import cool.drinkup.drinkup.common.log.repository.impl.LogRecord;
 import cool.drinkup.drinkup.common.log.repository.impl.LogRecordElasticsearchRepository;
 import cool.drinkup.drinkup.user.spi.AuthenticationServiceFacade;
@@ -19,18 +20,23 @@ public class ElasticsearchTraceServiceImpl extends DefaultTraceServiceImpl {
 
     private final LogRecordElasticsearchRepository elasticsearchRepository;
     private final ObjectMapper objectMapper;
+    private final AppEventRecorder appEventRecorder;
 
     public ElasticsearchTraceServiceImpl(
             AuthenticationServiceFacade authenticationServiceFacade,
             LogRecordElasticsearchRepository elasticsearchRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            AppEventRecorder appEventRecorder) {
         super(authenticationServiceFacade);
         this.elasticsearchRepository = elasticsearchRepository;
         this.objectMapper = objectMapper;
+        this.appEventRecorder = appEventRecorder;
     }
 
     @Override
     protected void processTrace(Map<String, Object> traceData) {
+        // 前端埋点镜像一份到 app_event 表（给看板做统计），异步吞异常
+        mirrorToAppEvent(traceData);
         try {
             LogRecord logRecord = buildLogRecord(traceData);
             LogRecord saved = elasticsearchRepository.save(logRecord);
@@ -45,6 +51,25 @@ public class ElasticsearchTraceServiceImpl extends DefaultTraceServiceImpl {
         } catch (Exception e) {
             log.error("Failed to save trace to Elasticsearch: {}", traceData, e);
         }
+    }
+
+    private void mirrorToAppEvent(Map<String, Object> traceData) {
+        String extra = null;
+        Object properties = traceData.get("properties");
+        if (properties != null) {
+            try {
+                extra = objectMapper.writeValueAsString(properties);
+            } catch (Exception e) {
+                extra = properties.toString();
+            }
+        }
+        appEventRecorder.record(
+                (String) traceData.get("type"),
+                (String) traceData.get("subType"),
+                (String) traceData.get("bizNo"),
+                (String) traceData.get("operator"),
+                extra,
+                AppEventRecorder.SOURCE_CLIENT);
     }
 
     private LogRecord buildLogRecord(Map<String, Object> traceData) {

@@ -13,6 +13,7 @@ import jakarta.annotation.Nullable;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -116,6 +117,29 @@ public class UserWineService implements UserWineServiceFacade {
             userWine.setCardStyle(request.getCardStyle());
         }
         return userWineRepository.save(userWine);
+    }
+
+    @CacheEvict(value = "userWine", key = "#userWineId", cacheManager = "cacheManager")
+    @Transactional
+    public void deleteUserWine(Long userWineId) {
+        Optional<AuthenticatedUserDTO> currentAuthenticatedUser =
+                authenticationServiceFacade.getCurrentAuthenticatedUser();
+        if (currentAuthenticatedUser.isEmpty()) {
+            throw new IllegalStateException("Expected authenticated user but got none");
+        }
+        AuthenticatedUserDTO authenticatedUserDTO = currentAuthenticatedUser.get();
+        Long userId = authenticatedUserDTO.userId();
+
+        UserWine userWine = userWineRepository
+                .findById(userWineId)
+                .orElseThrow(() -> new RuntimeException("用户酒不存在，ID: " + userWineId));
+
+        // 验证当前用户是否有权限删除这个用户酒
+        if (!userWine.getUserId().equals(userId)) {
+            throw new RuntimeException("无权限删除此用户酒");
+        }
+
+        userWineRepository.delete(userWine);
     }
 
     @Cacheable(value = "userWine", key = "#userWineId", unless = "#result == null", cacheManager = "cacheManager")

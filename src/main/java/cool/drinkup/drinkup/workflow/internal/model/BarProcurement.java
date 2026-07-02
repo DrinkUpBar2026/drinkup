@@ -1,6 +1,7 @@
 package cool.drinkup.drinkup.workflow.internal.model;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -31,5 +32,6 @@ public class BarProcurement {
 
     private String iconType;
 
+    @Column(columnDefinition = "TEXT")
     private String description;
 }

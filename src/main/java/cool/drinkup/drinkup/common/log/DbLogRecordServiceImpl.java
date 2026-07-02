@@ -26,10 +26,20 @@ public class DbLogRecordServiceImpl implements ILogRecordService {
     @Qualifier("elasticsearchLogRecordRepository")
     private final LogRecordRepository logRecordRepository;
 
+    private final AppEventRecorder appEventRecorder;
+
     private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
 
     @Override
     public void record(com.mzt.logapi.beans.LogRecord bizLogRecord) {
+        // 镜像一份到 app_event 表（给管理后台看板做统计），异步、吞异常、不影响 ES 日志
+        appEventRecorder.record(
+                bizLogRecord.getType(),
+                bizLogRecord.getSubType(),
+                bizLogRecord.getBizNo(),
+                bizLogRecord.getOperator(),
+                bizLogRecord.getExtra(),
+                AppEventRecorder.SOURCE_BACKEND);
         executorService.submit(() -> {
             try {
                 // 将框架的LogRecord转换为我们的LogRecord实体

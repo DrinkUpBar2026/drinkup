@@ -78,6 +78,8 @@ public class ImageService implements ImageServiceFacade {
                     .bucket(bucket)
                     .key(key)
                     .contentType(file.getContentType())
+                    // 图片以 UUID 命名、内容永不变更，声明长缓存让客户端/CDN 永久复用，避免每次重新拉取
+                    .cacheControl("public, max-age=31536000, immutable")
                     .build();
 
             s3Client.putObject(putObjectRequest, RequestBody.fromInputStream(file.getInputStream(), file.getSize()));
@@ -124,6 +126,8 @@ public class ImageService implements ImageServiceFacade {
                     .bucket(bucket)
                     .key(key)
                     .contentType(getContentTypeFromExtension(extension))
+                    // 图片以 UUID 命名、内容永不变更，声明长缓存让客户端/CDN 永久复用，避免每次重新拉取
+                    .cacheControl("public, max-age=31536000, immutable")
                     .build();
 
             s3Client.putObject(
@@ -171,6 +175,8 @@ public class ImageService implements ImageServiceFacade {
                     .bucket(bucket)
                     .key(key)
                     .contentType(formatInfo.contentType)
+                    // 图片以 UUID 命名、内容永不变更，声明长缓存让客户端/CDN 永久复用，避免每次重新拉取
+                    .cacheControl("public, max-age=31536000, immutable")
                     .build();
 
             s3Client.putObject(

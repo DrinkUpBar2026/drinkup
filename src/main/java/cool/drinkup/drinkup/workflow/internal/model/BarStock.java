@@ -2,6 +2,7 @@ package cool.drinkup.drinkup.workflow.internal.model;
 
 import com.fasterxml.jackson.annotation.JsonBackReference;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -34,6 +35,7 @@ public class BarStock {
 
     private String iconType;
 
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     @JsonIgnore

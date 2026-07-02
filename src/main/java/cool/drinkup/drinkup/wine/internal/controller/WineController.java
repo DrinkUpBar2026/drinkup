@@ -26,6 +26,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -138,6 +139,25 @@ public class WineController {
             UserWine updatedUserWine = userWineService.updateUserWine(id, request);
             WorkflowUserWineVo userWineVo = userWineMapper.toWorkflowUserWineVo(updatedUserWine);
             return ResponseEntity.ok(CommonResp.success(userWineVo));
+        } catch (RuntimeException e) {
+            return ResponseEntity.ok(CommonResp.error(e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/user-wine/{id}")
+    @Operation(summary = "删除用户酒单", description = "删除当前用户的指定 AI 定制酒单")
+    @Parameter(name = "id", description = "用户酒ID", required = true)
+    @ApiResponses(
+            value = {
+                @ApiResponse(responseCode = "200", description = "成功删除用户酒"),
+                @ApiResponse(responseCode = "404", description = "未找到指定的用户酒"),
+                @ApiResponse(responseCode = "403", description = "无权限删除此用户酒")
+            })
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CommonResp<Void>> deleteUserWine(@PathVariable Long id) {
+        try {
+            userWineService.deleteUserWine(id);
+            return ResponseEntity.ok(CommonResp.success(null));
         } catch (RuntimeException e) {
             return ResponseEntity.ok(CommonResp.error(e.getMessage()));
         }
