@@ -197,12 +197,17 @@ public class WorkflowService {
 
     private BartenderParams buildBartenderParams(WorkflowBartenderChatV2Req bartenderInput) {
         Theme theme = themeFactory.getTheme(ThemeEnum.fromValue(bartenderInput.getTheme()));
+        String language = bartenderInput.getLanguage();
+        if (!StringUtils.hasText(language)) {
+            language = org.springframework.context.i18n.LocaleContextHolder.getLocale().getLanguage();
+        }
         return BartenderParams.builder()
                 .userStock(buildStockDescription(bartenderInput.getAttachment()))
                 .userDemand(bartenderInput.getUserDemand())
                 .theme(theme.getThemeContent())
                 .themeEnum(theme.getName())
                 .imagePrompt(theme.getImagePrompt())
+                .language(language)
                 .build();
     }
 
@@ -606,6 +611,7 @@ public class WorkflowService {
                 .userId(userId)
                 .conversationId(userInput.getConversationId())
                 .history(userInput.getHistory())
+                .language(org.springframework.context.i18n.LocaleContextHolder.getLocale().getLanguage())
                 .params(paramsBuilder.build())
                 .build();
 

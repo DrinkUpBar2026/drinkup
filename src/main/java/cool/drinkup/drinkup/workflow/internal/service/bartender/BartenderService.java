@@ -37,6 +37,8 @@ import org.springframework.util.StringUtils;
 @Slf4j
 @Service
 public class BartenderService {
+    private static final Map<String, String> LANGUAGE_NAMES =
+            Map.of("en", "English", "ja", "Japanese (日本語)", "ko", "Korean (한국어)");
 
     private final ChatModel chatModel;
 
@@ -132,6 +134,15 @@ public class BartenderService {
             Map<String, String> substituterMap = bartenderParams.toSubstituterMap();
             StringSubstitutor substitutor = new StringSubstitutor(substituterMap);
             String systemPrompt = substitutor.replace(getPromptTemplate());
+            String language = bartenderParams.getLanguage();
+            String languageName = language == null ? null : LANGUAGE_NAMES.get(language);
+            if (languageName != null) {
+                systemPrompt += "\n\nIMPORTANT: The user's app language is " + languageName
+                        + ". Write ALL text field values of the drink card (name, description, flavor, method,"
+                        + " garnish, glassware, mixology, invented, ingredient names/overview, theme story...) in "
+                        + languageName + ". Keep the name_en field in English. Keep JSON keys and enum/tag values"
+                        + " unchanged.";
+            }
             var systemMessage = new SystemMessage(systemPrompt);
             this.chatMemory.add(conversationId, systemMessage);
         }

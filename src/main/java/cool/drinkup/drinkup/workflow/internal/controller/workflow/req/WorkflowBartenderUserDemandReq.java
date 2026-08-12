@@ -16,4 +16,7 @@ public class WorkflowBartenderUserDemandReq {
 
     @JsonProperty("user_id")
     private Long userId;
+
+    /** Target drink-card language propagated by the Agent: zh/en/ja/ko. */
+    private String language;
 }

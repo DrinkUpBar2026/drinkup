@@ -15,4 +15,7 @@ public class WorkflowBartenderChatV2Req {
 
     private String userDemand;
     private Attachment attachment = new Attachment();
+
+    /** Target response language propagated from the caller: zh/en/ja/ko. */
+    private String language;
 }

@@ -228,6 +228,7 @@ public class WorkflowController {
                                 v2Req.setClientTraceId(bartenderInput.getClientTraceId());
                                 v2Req.setUserDemand(bartenderInput.getUserDemand());
                                 v2Req.setTheme(theme.name());
+                                v2Req.setLanguage(bartenderInput.getLanguage());
 
                                 var resp = workflowService.mixDrinkV2(v2Req, bartenderInput.getUserId());
                                 if (resp == null) {

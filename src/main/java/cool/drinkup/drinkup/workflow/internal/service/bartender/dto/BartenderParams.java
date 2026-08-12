@@ -18,6 +18,7 @@ public class BartenderParams {
     private String theme;
     private String themeEnum;
     private String imagePrompt;
+    private String language;
 
     public Map<String, String> toSubstituterMap() {
         Map<String, String> result = new HashMap<>();
